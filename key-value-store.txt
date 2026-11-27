@@ -1,0 +1,56 @@
+in simple words it is just a key value databae.
+keep in mind unique identifier.
+the key must be unique
+Keys can be plain text or hashed values
+
+the two main operations
+    - put(key, value) // insert “value” associated with “key”
+
+    - get(key) // get “value” associated with “key”
+
+single server key value store.
+    use a hash table for storage and store everything in memeory.
+    fitting everything in memeory is impossible so we can use some techniques to make it happen.
+        Data compression
+        Store only frequently used data in memory and the rest on disk
+
+in dis sys data partitioning is very imp . You cannot store data on a single server , you have to make partition of the data and store it on multiple servers.
+
+Distribute data across multiple servers evenly.
+Minimize data movement when nodes are added or removed
+
+
+---------------------------
+arch
+
+----------
+
+. What we have implemented vs what remains in (/home/tomcrsoose/mini-key-value)
+
+Feature	Status
+PUT	Implemented
+GET	Implemented
+DELETE	Implemented
+EXISTS	Implemented
+In-memory storage	Implemented
+JSON persistence	Implemented
+Concurrent access	Implemented
+TTL	Not implemented
+WAL	Not implemented
+Snapshots	Not implemented
+Crash-safe persistence	Not implemented
+
+--------------------------
+How we are building it
+
+1. **Key-value server over RPC:** the basics
+2. **Add at-most-once semantics:** handle retries and duplicates
+3. **Add a WAL and persistence:** survive restarts
+4. **Replicate it with Raft:** survive node failures
+5. **Add snapshots and sharding:** scale it
+6. **Chaos-test it:** kill nodes, partition the network, check it still behaves
+
+----------------------
+concepts to understand
+wal -> crash recovery
+snapshots -> crash recovery

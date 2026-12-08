@@ -43,6 +43,7 @@ func (f *FSM) Apply(log *hraft.Log) interface{} {
 func (f *FSM) Snapshot() (hraft.FSMSnapshot, error) {
 	snap := Snapshot{}
 	snap.data = f.store.GetAll()
+	fmt.Println("FSM snapshot: copied", len(snap.data), "keys")
 	return &snap, nil
 }
 
@@ -57,6 +58,7 @@ func (f *FSM) Restore(reader io.ReadCloser) error {
 	}
 
 	f.store.ReplaceAll(data)
+	fmt.Println("FSM restore: loaded", len(data), "keys from a snapshot")
 	return nil
 }
 

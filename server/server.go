@@ -259,6 +259,58 @@ func (srv *Server) HandleCluster(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(members)
 }
 
+// HandleSnapshot forces this node to take a snapshot right now.
+// Raft normally does this by itself; this endpoint is for learning and testing.
+func (srv *Server) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if srv.raft == nil {
+		http.Error(w, "raft is not running", http.StatusServiceUnavailable)
+		return
+	}
+
+	// Snapshot() asks our FSM for a copy of the store, writes it to disk,
+	// and then deletes the old log entries the snapshot makes unnecessary.
+	future := srv.raft.Snapshot()
+	err := future.Error()
+	if err == hraft.ErrNothingNewToSnapshot {
+		w.Write([]byte("nothing new to snapshot\n"))
+		return
+	}
+	if err != nil {
+		http.Error(w, "snapshot failed", http.StatusInternalServerError)
+		return
+	}
+
+	w.Write([]byte("ok\n"))
+}
+
+// HandleRaftStats shows a few numbers from inside Raft.
+// They are how you SEE the log grow and get compacted.
+func (srv *Server) HandleRaftStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "GET" {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if srv.raft == nil {
+		http.Error(w, "raft is not running", http.StatusServiceUnavailable)
+		return
+	}
+
+	all := srv.raft.Stats()
+	wanted := []string{"state", "term", "last_log_index", "commit_index", "applied_index", "last_snapshot_index", "last_snapshot_term"}
+
+	result := make(map[string]string)
+	for _, name := range wanted {
+		result[name] = all[name]
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(result)
+}
+
 // Handler connects each URL to its function.
 // Tests use this directly, without starting a real server.
 func (srv *Server) Handler() http.Handler {
@@ -267,6 +319,8 @@ func (srv *Server) Handler() http.Handler {
 	mux.HandleFunc("/status", srv.HandleStatus)
 	mux.HandleFunc("/join", srv.HandleJoin)
 	mux.HandleFunc("/cluster", srv.HandleCluster)
+	mux.HandleFunc("/snapshot", srv.HandleSnapshot)
+	mux.HandleFunc("/raft", srv.HandleRaftStats)
 	return mux
 }
 

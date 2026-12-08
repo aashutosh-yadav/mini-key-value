@@ -22,6 +22,9 @@ func main() {
 	dataDir := flag.String("data", "data/node1", "folder for the Raft log and snapshots")
 	bootstrap := flag.Bool("bootstrap", false, "set on the FIRST node only: creates a new cluster")
 	join := flag.String("join", "", "HTTP address of the leader to join, for example node1:8080")
+	snapshotThreshold := flag.Uint64("snapshot-threshold", 0, "take a snapshot after this many new log entries (0 = Raft's default, 8192)")
+	snapshotInterval := flag.Duration("snapshot-interval", 0, "how often Raft checks if a snapshot is due, for example 10s (0 = Raft's default, 2m)")
+	trailingLogs := flag.Uint64("trailing-logs", 0, "old log entries to keep after a snapshot (0 = Raft's default, 10240)")
 	flag.Parse()
 
 	s := store.NewStore()
@@ -33,6 +36,9 @@ func main() {
 	settings.Advertise = *advertise
 	settings.DataDir = *dataDir
 	settings.Bootstrap = *bootstrap
+	settings.SnapshotThreshold = *snapshotThreshold
+	settings.SnapshotInterval = *snapshotInterval
+	settings.TrailingLogs = *trailingLogs
 
 	r, firstStart, err := raft.NewNode(settings, fsm)
 	if err != nil {

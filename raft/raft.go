@@ -17,6 +17,11 @@ type Settings struct {
 	Advertise string // the address OTHER nodes use to reach us, for example "172.28.0.11:7000". Empty means same as BindAddr
 	DataDir   string // folder for the Raft log and snapshots
 	Bootstrap bool   // true only for the very first node of a brand new cluster
+
+	// Snapshot settings. Leave them at 0 to use Raft's defaults.
+	SnapshotThreshold uint64        // take a snapshot after this many new log entries (default 8192)
+	SnapshotInterval  time.Duration // how often Raft checks whether a snapshot is due (default 2 minutes)
+	TrailingLogs      uint64        // old log entries to keep after a snapshot (default 10240)
 }
 
 // NewNode creates and starts one Raft node.
@@ -25,6 +30,17 @@ func NewNode(settings Settings, fsm *FSM) (*hraft.Raft, bool, error) {
 	// 1. Config: the only thing we must set is this node's name.
 	config := hraft.DefaultConfig()
 	config.LocalID = hraft.ServerID(settings.ID)
+
+	// Snapshot settings: only change Raft's defaults if we were given a value.
+	if settings.SnapshotThreshold > 0 {
+		config.SnapshotThreshold = settings.SnapshotThreshold
+	}
+	if settings.SnapshotInterval > 0 {
+		config.SnapshotInterval = settings.SnapshotInterval
+	}
+	if settings.TrailingLogs > 0 {
+		config.TrailingLogs = settings.TrailingLogs
+	}
 
 	// 2. Make sure the data folder exists.
 	err := os.MkdirAll(settings.DataDir, 0755)

@@ -28,6 +28,7 @@ const usage = "usage: go run ./client -nodes host:port,host:port set <key> <valu
 
 func main() {
 	nodesFlag := flag.String("nodes", "localhost:8080", "node addresses, separated by commas")
+	retries := flag.Int("retries", 10, "how many times to try before giving up")
 	flag.Parse()
 	args := flag.Args()
 
@@ -38,65 +39,87 @@ func main() {
 
 	command := args[0]
 	key := args[1]
-	value := ""
+
+	// Work out the HTTP method and body once, so we can send the same request again.
+	method := ""
+	var data []byte
 	if command == "set" {
 		if len(args) < 3 {
 			fmt.Println(usage)
 			os.Exit(1)
 		}
-		value = args[2]
-	}
-
-	nodes := strings.Split(*nodesFlag, ",")
-	leader := findLeader(nodes)
-	if leader == "" {
-		fmt.Println("could not find a leader")
-		os.Exit(1)
-	}
-	fmt.Println("using leader:", leader)
-
-	url := "http://" + leader + "/keys/" + key
-
-	var req *http.Request
-	var err error
-	if command == "set" {
-		var data []byte
-		data, err = json.Marshal(ValueBody{Value: value})
+		method = "PUT"
+		var err error
+		data, err = json.Marshal(ValueBody{Value: args[2]})
 		if err != nil {
 			fmt.Println("could not make json:", err)
 			os.Exit(1)
 		}
-		req, err = http.NewRequest("PUT", url, bytes.NewBuffer(data))
 	} else if command == "get" {
-		req, err = http.NewRequest("GET", url, nil)
+		method = "GET"
 	} else if command == "delete" {
-		req, err = http.NewRequest("DELETE", url, nil)
+		method = "DELETE"
 	} else {
 		fmt.Println("unknown command:", command)
 		fmt.Println(usage)
 		os.Exit(1)
 	}
-	if err != nil {
-		fmt.Println("could not make request:", err)
-		os.Exit(1)
+
+	nodes := strings.Split(*nodesFlag, ",")
+
+	// The leader can change at any moment (for example if it crashes),
+	// so we find the leader again on every attempt.
+	// set and delete are safe to repeat, so retrying is fine.
+	for attempt := 1; attempt <= *retries; attempt++ {
+		leader := findLeader(nodes)
+		if leader == "" {
+			fmt.Println("attempt", attempt, ": no leader found yet, waiting...")
+			time.Sleep(1 * time.Second)
+			continue
+		}
+
+		status, body, err := sendRequest(method, "http://"+leader+"/keys/"+key, data)
+		if err != nil {
+			fmt.Println("attempt", attempt, ": request to", leader, "failed:", err)
+			time.Sleep(1 * time.Second)
+			continue
+		}
+		if status == 503 {
+			fmt.Println("attempt", attempt, ":", leader, "is not the leader any more, trying again...")
+			time.Sleep(1 * time.Second)
+			continue
+		}
+
+		fmt.Println("using leader:", leader)
+		fmt.Println("status:", status)
+		fmt.Print(body)
+		return
 	}
 
-	httpClient := http.Client{Timeout: 5 * time.Second}
+	fmt.Println("giving up after", *retries, "attempts")
+	os.Exit(1)
+}
+
+// sendRequest sends one HTTP request and returns the status code and body.
+func sendRequest(method string, url string, data []byte) (int, string, error) {
+	req, err := http.NewRequest(method, url, bytes.NewReader(data))
+	if err != nil {
+		return 0, "", err
+	}
+
+	httpClient := http.Client{Timeout: 10 * time.Second}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		fmt.Println("request failed:", err)
-		os.Exit(1)
+		return 0, "", err
 	}
 
 	respBody, err := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if err != nil {
-		fmt.Println("could not read response:", err)
-		os.Exit(1)
+		return 0, "", err
 	}
 
-	fmt.Println("status:", resp.StatusCode)
-	fmt.Print(string(respBody))
+	return resp.StatusCode, string(respBody), nil
 }
 
 // findLeader asks each node for its /status and returns

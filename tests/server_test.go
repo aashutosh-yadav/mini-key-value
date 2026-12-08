@@ -13,7 +13,7 @@ import (
 // newTestHandler makes a fresh server with an empty store.
 func newTestHandler() http.Handler {
 	s := store.NewStore()
-	srv := server.NewServer(s, "test-node", "8080")
+	srv := server.NewServer(s, "test-node", "8080", nil)
 	return srv.Handler()
 }
 
@@ -43,7 +43,7 @@ func TestPutThenGet(t *testing.T) {
 	}
 }
 
-func TestGetMissingKey(t *testing.T) {
+func TestServerGetMissingKey(t *testing.T) {
 	h := newTestHandler()
 
 	rec := send(h, "GET", "/keys/nothing", "")

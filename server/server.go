@@ -45,6 +45,19 @@ type StatusBody struct {
 	Leader string `json:"leader"`
 }
 
+// JoinBody is the JSON a new node sends to /join: {"id":"node2","addr":"172.28.0.12:7000"}
+// addr is the new node's RAFT address, not its HTTP address.
+type JoinBody struct {
+	ID   string `json:"id"`
+	Addr string `json:"addr"`
+}
+
+// MemberBody is one node in the list returned by /cluster.
+type MemberBody struct {
+	ID      string `json:"id"`
+	Address string `json:"address"`
+}
+
 // isLeader says whether this node may handle the request.
 func (srv *Server) isLeader() bool {
 	if srv.raft == nil {
@@ -105,9 +118,10 @@ func (srv *Server) HandleKeys(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == "GET" {
-		// Reads go straight to the store, but only on the leader,
-		// because a follower can be a little behind.
-		if srv.isLeader() == false {
+		// Normally only the leader answers reads, because a follower can be a little behind.
+		// Adding ?stale=true says "I accept possibly old data", so any node may answer.
+		stale := r.URL.Query().Get("stale") == "true"
+		if srv.isLeader() == false && stale == false {
 			http.Error(w, "not the leader", http.StatusServiceUnavailable)
 			return
 		}
@@ -176,12 +190,83 @@ func (srv *Server) HandleStatus(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(status)
 }
 
+// HandleJoin adds a new node to the cluster. Only the leader can do this.
+func (srv *Server) HandleJoin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if srv.raft == nil {
+		http.Error(w, "raft is not running", http.StatusServiceUnavailable)
+		return
+	}
+	if srv.isLeader() == false {
+		http.Error(w, "not the leader", http.StatusServiceUnavailable)
+		return
+	}
+
+	var body JoinBody
+	err := json.NewDecoder(r.Body).Decode(&body)
+	if err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	if body.ID == "" || body.Addr == "" {
+		http.Error(w, "id and addr are required", http.StatusBadRequest)
+		return
+	}
+
+	// AddVoter writes a "membership change" into the Raft log.
+	// When a majority has it, the new node officially belongs to the cluster.
+	future := srv.raft.AddVoter(hraft.ServerID(body.ID), hraft.ServerAddress(body.Addr), 0, 10*time.Second)
+	err = future.Error()
+	if err != nil {
+		if err == hraft.ErrNotLeader {
+			http.Error(w, "not the leader", http.StatusServiceUnavailable)
+			return
+		}
+		http.Error(w, "could not add node", http.StatusInternalServerError)
+		return
+	}
+
+	w.Write([]byte("ok\n"))
+}
+
+// HandleCluster lists the nodes this node believes are in the cluster.
+func (srv *Server) HandleCluster(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "GET" {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if srv.raft == nil {
+		http.Error(w, "raft is not running", http.StatusServiceUnavailable)
+		return
+	}
+
+	future := srv.raft.GetConfiguration()
+	err := future.Error()
+	if err != nil {
+		http.Error(w, "could not read the cluster configuration", http.StatusInternalServerError)
+		return
+	}
+
+	members := []MemberBody{}
+	for _, member := range future.Configuration().Servers {
+		members = append(members, MemberBody{ID: string(member.ID), Address: string(member.Address)})
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(members)
+}
+
 // Handler connects each URL to its function.
 // Tests use this directly, without starting a real server.
 func (srv *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/keys/", srv.HandleKeys)
 	mux.HandleFunc("/status", srv.HandleStatus)
+	mux.HandleFunc("/join", srv.HandleJoin)
+	mux.HandleFunc("/cluster", srv.HandleCluster)
 	return mux
 }
 

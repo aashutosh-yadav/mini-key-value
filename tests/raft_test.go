@@ -19,7 +19,13 @@ func TestSingleNodeRaft(t *testing.T) {
 	fsm := raft.NewFSM(s)
 
 	// port 0 means "pick any free port"; t.TempDir() is a throwaway data folder
-	r, err := raft.NewNode("test-node", "127.0.0.1:0", t.TempDir(), fsm)
+	settings := raft.Settings{}
+	settings.ID = "test-node"
+	settings.BindAddr = "127.0.0.1:0"
+	settings.DataDir = t.TempDir()
+	settings.Bootstrap = true
+
+	r, _, err := raft.NewNode(settings, fsm)
 	if err != nil {
 		t.Fatal("could not start raft:", err)
 	}

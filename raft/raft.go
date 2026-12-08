@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"time"
@@ -9,65 +10,82 @@ import (
 	raftboltdb "github.com/hashicorp/raft-boltdb/v2"
 )
 
+// Settings holds everything NewNode needs to know about this node.
+type Settings struct {
+	ID        string // unique name of this node, for example "node1"
+	BindAddr  string // the address we listen on, for example "0.0.0.0:7000"
+	Advertise string // the address OTHER nodes use to reach us, for example "172.28.0.11:7000". Empty means same as BindAddr
+	DataDir   string // folder for the Raft log and snapshots
+	Bootstrap bool   // true only for the very first node of a brand new cluster
+}
+
 // NewNode creates and starts one Raft node.
-//
-//	id       : the unique name of this node, for example "node1"
-//	raftAddr : the address Raft uses to talk to other nodes, for example "127.0.0.1:7000"
-//	dataDir  : a folder where Raft keeps its log and snapshots
-//	fsm      : our store wrapped for Raft
-func NewNode(id string, raftAddr string, dataDir string, fsm *FSM) (*hraft.Raft, error) {
+// The bool it returns is true if this is the first start (the data folder was empty).
+func NewNode(settings Settings, fsm *FSM) (*hraft.Raft, bool, error) {
 	// 1. Config: the only thing we must set is this node's name.
 	config := hraft.DefaultConfig()
-	config.LocalID = hraft.ServerID(id)
+	config.LocalID = hraft.ServerID(settings.ID)
 
 	// 2. Make sure the data folder exists.
-	err := os.MkdirAll(dataDir, 0755)
+	err := os.MkdirAll(settings.DataDir, 0755)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	// 3. LogStore + StableStore: one BoltDB file holds the log, the term and our vote.
-	logStore, err := raftboltdb.NewBoltStore(filepath.Join(dataDir, "raft.db"))
+	logStore, err := raftboltdb.NewBoltStore(filepath.Join(settings.DataDir, "raft.db"))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
-	// 4. SnapshotStore: keeps the 2 newest snapshots as files in dataDir/snapshots.
-	snapStore, err := hraft.NewFileSnapshotStore(dataDir, 2, os.Stderr)
+	// 4. SnapshotStore: keeps the 2 newest snapshots as files in DataDir/snapshots.
+	snapStore, err := hraft.NewFileSnapshotStore(settings.DataDir, 2, os.Stderr)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	// 5. Transport: how nodes send messages to each other, over TCP.
-	transport, err := hraft.NewTCPTransport(raftAddr, nil, 3, 10*time.Second, os.Stderr)
+	//    BindAddr is where we listen. Advertise is the address we tell the others to use.
+	//    In Docker we listen on 0.0.0.0 but must advertise the container's real address.
+	var advertise net.Addr
+	if settings.Advertise != "" {
+		tcpAddr, err := net.ResolveTCPAddr("tcp", settings.Advertise)
+		if err != nil {
+			return nil, false, err
+		}
+		advertise = tcpAddr
+	}
+	transport, err := hraft.NewTCPTransport(settings.BindAddr, advertise, 3, 10*time.Second, os.Stderr)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
-	// 6. Is this a restart? If the data folder already has Raft state, we must NOT bootstrap again.
+	// 6. Is this a restart? If the data folder already has Raft state, it is.
 	hasState, err := hraft.HasExistingState(logStore, logStore, snapStore)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	firstStart := hasState == false
 
 	// 7. Create the Raft node. It starts running in the background.
 	r, err := hraft.NewRaft(config, fsm, logStore, logStore, snapStore, transport)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
-	// 8. First start only: create a cluster that contains just this node.
-	//    With one voter, the node elects itself leader.
-	if hasState == false {
+	// 8. Only the very first node of a new cluster is bootstrapped.
+	//    It creates a cluster that contains just itself, so it elects itself leader.
+	//    Every other node starts EMPTY and waits to be added by the leader (AddVoter).
+	if firstStart && settings.Bootstrap {
 		cluster := hraft.Configuration{}
 		cluster.Servers = []hraft.Server{
 			{ID: config.LocalID, Address: transport.LocalAddr()},
 		}
 		err = r.BootstrapCluster(cluster).Error()
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 
-	return r, nil
+	return r, firstStart, nil
 }

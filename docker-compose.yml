@@ -1,0 +1,58 @@
+# Three nodes of mini-key-value.
+# node1 creates the cluster (-bootstrap). node2 and node3 join it (-join).
+#
+# Each node has a fixed address on its own network, because Raft saves
+# these addresses in its log and they must not change when a container restarts.
+# If 172.28.0.0/24 clashes with a network you already use, change all of them.
+
+services:
+  node1:
+    build: .
+    container_name: node1
+    command: ["-id", "node1", "-port", "8080", "-raft", "0.0.0.0:7000", "-advertise", "172.28.0.11:7000", "-data", "/data", "-bootstrap"]
+    ports:
+      - "8081:8080"
+    volumes:
+      - data1:/data
+    networks:
+      mkv:
+        ipv4_address: 172.28.0.11
+
+  node2:
+    build: .
+    container_name: node2
+    command: ["-id", "node2", "-port", "8080", "-raft", "0.0.0.0:7000", "-advertise", "172.28.0.12:7000", "-data", "/data", "-join", "node1:8080"]
+    ports:
+      - "8082:8080"
+    volumes:
+      - data2:/data
+    networks:
+      mkv:
+        ipv4_address: 172.28.0.12
+    depends_on:
+      - node1
+
+  node3:
+    build: .
+    container_name: node3
+    command: ["-id", "node3", "-port", "8080", "-raft", "0.0.0.0:7000", "-advertise", "172.28.0.13:7000", "-data", "/data", "-join", "node1:8080"]
+    ports:
+      - "8083:8080"
+    volumes:
+      - data3:/data
+    networks:
+      mkv:
+        ipv4_address: 172.28.0.13
+    depends_on:
+      - node1
+
+volumes:
+  data1:
+  data2:
+  data3:
+
+networks:
+  mkv:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
